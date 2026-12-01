@@ -177,6 +177,11 @@ select {
   font-size: 0.875rem;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  cursor: pointer;
+}
+
+.pill:hover {
+  border-color: var(--axis);
 }
 
 .pill-good .status-icon {
@@ -926,5 +931,152 @@ select {
     flex-wrap: wrap;
     justify-content: flex-end;
     gap: 4px 10px;
+  }
+}
+
+/* ------------------------------------------------------------------ station log */
+
+.button {
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  border-radius: 999px;
+  padding: 5px 14px;
+  font-size: 0.875rem;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.button:hover {
+  border-color: var(--axis);
+}
+
+.empty-card .button {
+  margin-top: 12px;
+}
+
+.footer .link-btn {
+  font-size: inherit;
+}
+
+.notice-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.notice-text strong {
+  color: var(--text-primary);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.log-dialog {
+  width: min(820px, calc(100vw - 32px));
+  max-height: min(85vh, 900px);
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-1);
+  color: var(--text-primary);
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.35);
+}
+
+.log-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.5);
+}
+
+.log-body {
+  padding: 20px 22px;
+}
+
+.log-head,
+.log-list-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.log-head h2 {
+  font-size: 1.25rem;
+}
+
+.log-list-head {
+  margin-top: 20px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--grid);
+}
+
+.log-list-head h3 {
+  font-size: 1rem;
+}
+
+.log-list-head a {
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+}
+
+.log-summary {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 18px;
+  margin: 16px 0 0;
+}
+
+.log-summary dt {
+  color: var(--text-muted);
+}
+
+.log-summary dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.log-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: 0.9375rem;
+}
+
+.log-list li {
+  display: grid;
+  grid-template-columns: 14px 11.5em minmax(0, 1fr);
+  gap: 10px;
+  align-items: baseline;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--grid);
+}
+
+.log-list time {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.log-message {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 560px) {
+  .log-list li {
+    grid-template-columns: 14px minmax(0, 1fr);
+    row-gap: 2px;
+  }
+  .log-message {
+    grid-column: 2;
+  }
+  .notice {
+    flex-wrap: wrap;
   }
 }

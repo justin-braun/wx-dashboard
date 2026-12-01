@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { AlertSettings } from './alerts.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -33,6 +34,7 @@ export interface AppConfig {
   storeIntervalMs: number;
   logLevel: string;
   version: string;
+  alerts: AlertSettings;
 }
 
 export function loadConfig(): AppConfig {
@@ -47,5 +49,12 @@ export function loadConfig(): AppConfig {
     storeIntervalMs: int('STORE_INTERVAL_SECONDS', 60) * 1000,
     logLevel: process.env.LOG_LEVEL ?? 'info',
     version: appVersion(),
+    alerts: {
+      ntfyUrl: process.env.NTFY_URL?.trim() || undefined,
+      ntfyToken: process.env.NTFY_TOKEN?.trim() || undefined,
+      dashboardUrl: process.env.DASHBOARD_URL?.trim() || undefined,
+      errorAfterMs: int('ALERT_AFTER_MINUTES', 5) * 60_000,
+      staleAfterMs: int('ALERT_STALE_MINUTES', 15) * 60_000,
+    },
   };
 }

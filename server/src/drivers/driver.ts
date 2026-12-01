@@ -1,5 +1,5 @@
 import type { FastifyBaseLogger } from 'fastify';
-import type { DriverStatus, Observation, StationInfo } from '../types.js';
+import type { DriverStatus, LogLevel, Observation, StationInfo } from '../types.js';
 
 /**
  * Callbacks the app hands to a driver. Drivers push data in; they never touch
@@ -14,6 +14,8 @@ export interface DriverContext {
   /** Historical readings fetched to fill gaps (stored, not broadcast as live). */
   onBackfill(obs: Observation[]): void;
   onStatus(status: Omit<DriverStatus, 'since'>): void;
+  /** Record a noteworthy event in the station log. Never include credentials. */
+  onEvent(level: LogLevel, message: string): void;
   /** Newest stored reading time for a station, so drivers backfill only what's missing. */
   lastStoredTime(stationId: string): number | undefined;
 }

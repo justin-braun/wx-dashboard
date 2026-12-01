@@ -113,6 +113,18 @@ export interface Cadence {
   measured: boolean;
 }
 
+export type LogLevel = 'info' | 'warn' | 'error';
+
+/** An entry in the station log. Repeats within a few minutes are merged. */
+export interface LogEvent {
+  id: number;
+  firstTime: number;
+  lastTime: number;
+  level: LogLevel;
+  message: string;
+  count: number;
+}
+
 export type ConnectionState = 'connecting' | 'connected' | 'degraded' | 'disconnected' | 'error';
 
 export interface DriverStatus {

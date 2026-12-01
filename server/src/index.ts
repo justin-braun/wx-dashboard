@@ -4,14 +4,19 @@ import Fastify from 'fastify';
 import fastifyStatic from '@fastify/static';
 import fastifyWebsocket from '@fastify/websocket';
 import type { WebSocket } from 'ws';
+import { AlertMonitor, type HealthInput } from './alerts.js';
 import { downsample, startOfDay, summarize, type DailySummary } from './analytics.js';
 import { loadConfig } from './config.js';
 import { Store } from './db.js';
 import { drivers, type StationDriver } from './drivers/index.js';
-import type { Cadence, DriverStatus, Observation, StationInfo } from './types.js';
+import type { Cadence, DriverStatus, LogLevel, Observation, StationInfo } from './types.js';
 
 const config = loadConfig();
-const app = Fastify({ logger: { level: config.logLevel } });
+// Per-request lines (the healthcheck alone is one every 30 s) bury real problems, so only log them when debugging.
+const app = Fastify({
+  logger: { level: config.logLevel },
+  disableRequestLogging: !['debug', 'trace'].includes(config.logLevel),
+});
 const store = new Store(config.dataDir);
 
 // ---------------------------------------------------------------- state
@@ -89,9 +94,37 @@ function snapshot() {
     status,
     driver: config.driver,
     version: config.version,
+    alerts: { enabled: alerts.enabled },
     cadence: Object.fromEntries(
       [...arrivals.keys()].map((id) => [id, cadence(id)]).filter(([, c]) => c !== undefined),
     ),
+  };
+}
+
+// ---------------------------------------------------------------- station log & alerts
+
+/** Write to the container log and the persistent station log shown in the dashboard. */
+function logEvent(level: LogLevel, message: string): void {
+  app.log[level](message);
+  broadcast({ type: 'event', event: store.logEvent(level, message) });
+}
+
+const alerts = new AlertMonitor(config.alerts, {
+  log: logEvent,
+  load: () => store.getMeta('alertState'),
+  save: (v) => store.setMeta('alertState', v),
+});
+
+/** Stations the driver has reported since startup (stored ones may no longer exist). */
+const activeStations = new Set<string>();
+
+function health(): HealthInput {
+  return {
+    status,
+    stations: [...activeStations].map((id) => ({
+      name: stations.get(id)?.name ?? id,
+      lastReadingAt: latest.get(id)?.time,
+    })),
   };
 }
 
@@ -101,6 +134,7 @@ const ctx = {
   log: app.log,
   onStations(list: StationInfo[]) {
     for (const s of list) {
+      activeStations.add(s.id);
       stations.set(s.id, { ...stations.get(s.id), ...s });
       store.upsertStation(stations.get(s.id)!);
     }
@@ -109,6 +143,9 @@ const ctx = {
   onObservation(obs: Observation) {
     const prev = latest.get(obs.stationId);
     if (prev && obs.time < prev.time) return; // stale (e.g. REST poll behind realtime)
+    // A REST poll while the station is offline returns the same reading again: not a new arrival.
+    if (prev && obs.time === prev.time && arrivals.has(obs.stationId)) return;
+    activeStations.add(obs.stationId);
     latest.set(obs.stationId, obs);
     recordArrival(obs.stationId, Date.now());
 
@@ -135,7 +172,10 @@ const ctx = {
     if (s.state === status.state && s.message === status.message) return;
     status = { ...s, since: Date.now() };
     broadcast({ type: 'status', status });
+    const level: LogLevel = s.state === 'error' ? 'error' : s.state === 'degraded' ? 'warn' : 'info';
+    logEvent(level, s.message ?? `Station ${s.state}`);
   },
+  onEvent: logEvent,
   lastStoredTime: (id: string) => store.lastTime(id),
 };
 
@@ -145,19 +185,17 @@ async function startDriver(): Promise<void> {
   const def = drivers[config.driver];
   if (!def) {
     const msg = `Unknown STATION_DRIVER "${config.driver}". Available: ${Object.keys(drivers).join(', ')}`;
-    app.log.error(msg);
     ctx.onStatus({ state: 'error', message: msg });
     return;
   }
   const missing = def.env.filter((e) => e.required && !process.env[e.name]?.trim()).map((e) => e.name);
   if (missing.length) {
     const msg = `Missing required setting(s) for ${def.type}: ${missing.join(', ')}`;
-    app.log.error(msg);
     ctx.onStatus({ state: 'error', message: msg });
     return;
   }
   driver = def.create(process.env, { backfillDays: config.backfillDays });
-  app.log.info(`wx-dashboard ${config.version} starting driver: ${def.type} (${def.description})`);
+  logEvent('info', `wx-dashboard ${config.version} started (${def.type} driver)`);
   await driver.start(ctx);
 }
 
@@ -172,8 +210,45 @@ app.get('/ws', { websocket: true }, (socket) => {
   socket.on('error', () => clients.delete(socket));
 });
 
+app.get<{ Querystring: { limit?: string } }>('/api/events', async (req) => {
+  const limit = Math.min(500, Math.max(1, Math.floor(Number(req.query.limit)) || 100));
+  return store.events(limit);
+});
+
+// Plain-text download of the log, handy for sharing when troubleshooting.
+app.get('/api/events.txt', async (_req, reply) => {
+  const iso = (t: number) => new Date(t).toISOString();
+  const lines = store.events(2000).map((e) => {
+    const repeat = e.count > 1 ? ` (x${e.count} since ${iso(e.firstTime)})` : '';
+    return `${iso(e.lastTime)} ${e.level.toUpperCase().padEnd(5)} ${e.message}${repeat}`;
+  });
+  const header = [
+    `wx-dashboard ${config.version}, driver ${config.driver}`,
+    `status: ${status.state} since ${iso(status.since)} - ${status.message ?? ''}`,
+    ...health().stations.map((s) => `${s.name}: last reading ${s.lastReadingAt ? iso(s.lastReadingAt) : 'never'}`),
+    '',
+  ];
+  return reply
+    .type('text/plain; charset=utf-8')
+    .header('Content-Disposition', 'attachment; filename="wx-dashboard-log.txt"')
+    .send([...header, ...lines, ''].join('\n'));
+});
+
+let lastTestAt = 0;
+app.post('/api/alerts/test', async (_req, reply) => {
+  if (!alerts.enabled) return reply.code(400).send({ error: 'Alerts are off. Set NTFY_URL and restart.' });
+  if (Date.now() - lastTestAt < 30_000) return reply.code(429).send({ error: 'Wait 30 seconds between tests.' });
+  lastTestAt = Date.now();
+  if (!(await alerts.sendTest())) return reply.code(502).send({ error: 'Sending failed. See the log for details.' });
+  logEvent('info', 'Test alert sent');
+  return { ok: true };
+});
+
+// Always 200 while the server runs, so an upstream outage doesn't restart the container.
 app.get('/api/health', async () => ({
   ok: true,
+  problem: alerts.problem ?? null,
+  alerts: { enabled: alerts.enabled },
   version: config.version,
   driver: config.driver,
   status,
@@ -230,6 +305,10 @@ const pruneTimer = setInterval(
   6 * 3_600_000,
 );
 
+const alertTimer = setInterval(() => {
+  alerts.check(health()).catch((err) => app.log.error(err, 'Alert check failed'));
+}, 15_000);
+
 // Roll daily summaries over at midnight even if no new data arrives.
 const midnightTimer = setInterval(() => {
   for (const [id, s] of summaries) {
@@ -246,6 +325,7 @@ async function shutdown(signal: string) {
   clearInterval(pingTimer);
   clearInterval(pruneTimer);
   clearInterval(midnightTimer);
+  clearInterval(alertTimer);
   await driver?.stop().catch(() => {});
   await app.close().catch(() => {});
   store.close();

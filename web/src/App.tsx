@@ -24,6 +24,7 @@ import {
   type LiveState,
   type Observation,
 } from './hooks';
+import { StationLog } from './StationLog';
 import { LineChart, type ChartPoint, type ChartSeries } from './LineChart';
 import { convert, spec, unit, type Kind, type UnitSystem } from './units';
 
@@ -55,6 +56,7 @@ export function App() {
   const obs = station ? live.latest[station.id] : undefined;
   const summary = station ? live.summaries[station.id] : undefined;
   const history = useHistory(station?.id, hours, live.historyVersion, obs);
+  const [logOpen, setLogOpen] = useState(false);
 
   useEffect(() => {
     document.title = station ? `${station.name} · Weather` : 'Weather Station';
@@ -67,7 +69,13 @@ export function App() {
           <h1>{station?.name ?? 'Weather Station'}</h1>
           {station?.location && <span className="muted">{station.location}</span>}
         </div>
-        <ConnectionPill live={live} obs={obs} cadence={station ? live.cadence[station.id] : undefined} now={now} />
+        <ConnectionPill
+          live={live}
+          obs={obs}
+          cadence={station ? live.cadence[station.id] : undefined}
+          now={now}
+          onOpen={() => setLogOpen(true)}
+        />
         <div className="controls">
           {live.stations.length > 1 && (
             <select aria-label="Station" value={station?.id} onChange={(e) => setStationPref(e.target.value)}>
@@ -99,9 +107,10 @@ export function App() {
       </header>
 
       {!obs ? (
-        <EmptyState live={live} />
+        <EmptyState live={live} onOpenLog={() => setLogOpen(true)} />
       ) : (
         <main>
+          <ProblemNotice live={live} obs={obs} now={now} onOpenLog={() => setLogOpen(true)} />
           <BatteryNotice obs={obs} />
           <CardGrid
             items={[
@@ -143,7 +152,9 @@ export function App() {
         {live.driver && <span>Source: {live.driver === 'ambient-cloud' ? 'Ambient Weather Network' : live.driver}</span>}
         {obs && <span>Observation time {dateTime(obs.time)}</span>}
         {live.version && <span>wx-dashboard {/^\d/.test(live.version) ? `v${live.version}` : live.version}</span>}
+        <button type="button" className="link-btn" onClick={() => setLogOpen(true)}>Station log</button>
       </footer>
+      <StationLog open={logOpen} onClose={() => setLogOpen(false)} live={live} obs={obs} now={now} />
     </div>
   );
 }
@@ -211,7 +222,15 @@ function CardGrid({ items }: { items: (GridItem | false)[] }) {
 
 // ---------------------------------------------------------------- header pieces
 
-function ConnectionPill({ live, obs, cadence, now }: { live: LiveState; obs?: Observation; cadence?: Cadence; now: number }) {
+interface PillProps {
+  live: LiveState;
+  obs?: Observation;
+  cadence?: Cadence;
+  now: number;
+  onOpen: () => void;
+}
+
+function ConnectionPill({ live, obs, cadence, now, onOpen }: PillProps) {
   const age = obs ? now - obs.time : undefined;
   // Ambient rounds reading times down to the minute, so "updated" uses when it actually arrived.
   const updatedAt = cadence?.lastReceivedAt ?? obs?.time;
@@ -244,13 +263,14 @@ function ConnectionPill({ live, obs, cadence, now }: { live: LiveState; obs?: Ob
   if (cadence?.intervalMs)
     details.push(`Readings arrive about every ${duration(cadence.intervalMs)}${cadence.measured ? '' : ' (expected)'}`);
   if (obs) details.push(`Station time ${dateTime(obs.time)}`);
+  details.push('Click for the station log');
 
   return (
-    <div className={`pill pill-${level}`} title={details.filter(Boolean).join('\n') || text}>
+    <button type="button" className={`pill pill-${level}`} title={details.filter(Boolean).join('\n')} onClick={onOpen}>
       <StatusIcon level={level} />
       <span>{text}</span>
       {showCountdown && cadence && <Countdown cadence={cadence} now={now} />}
-    </div>
+    </button>
   );
 }
 
@@ -320,7 +340,7 @@ function Segmented<T extends string | number>({ label, value, onChange, options 
   );
 }
 
-function EmptyState({ live }: { live: LiveState }) {
+function EmptyState({ live, onOpenLog }: { live: LiveState; onOpenLog: () => void }) {
   const err = live.status?.state === 'error';
   return (
     <main className="empty">
@@ -328,9 +348,35 @@ function EmptyState({ live }: { live: LiveState }) {
         <StatusIcon level={err ? 'critical' : 'muted'} />
         <h2>{err ? 'Can’t reach the weather station' : 'Waiting for the first reading…'}</h2>
         {live.status?.message && <p>{live.status.message}</p>}
-        {err && <p className="muted">Check the container’s environment settings and logs. See the README for setup.</p>}
+        {err && <p className="muted">Check the container’s environment settings and the station log.</p>}
+        <button type="button" className="button" onClick={onOpenLog}>View station log</button>
       </div>
     </main>
+  );
+}
+
+/** Explains a station error or stalled data on the page itself, not just in a tooltip. */
+function ProblemNotice({ live, obs, now, onOpenLog }: { live: LiveState; obs: Observation; now: number; onOpenLog: () => void }) {
+  const status = live.status;
+  const error = status?.state === 'error';
+  const stale = now - obs.time > STALE_MS;
+  if (!live.socketOpen || (!error && !stale)) return null;
+  return (
+    <div className="notice" role="alert">
+      <StatusIcon level={error ? 'critical' : 'warning'} />
+      <span className="notice-text">
+        {error ? (
+          <>
+            <strong>Station error since {dateTime(status!.since)}.</strong> {status!.message}
+          </>
+        ) : (
+          <>
+            <strong>No new readings.</strong> The last one is from {dateTime(obs.time)} ({ago(obs.time, now)}).
+          </>
+        )}
+      </span>
+      <button type="button" className="button" onClick={onOpenLog}>View log</button>
+    </div>
   );
 }
 

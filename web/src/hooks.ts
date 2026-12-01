@@ -13,6 +13,10 @@ export interface LiveState {
   status?: DriverStatus;
   driver?: string;
   version?: string;
+  /** The server can send ntfy notifications. */
+  alertsEnabled: boolean;
+  /** Bumped when the server logs an event, so an open log refreshes. */
+  logVersion: number;
   /** WebSocket to our own server is open. */
   socketOpen: boolean;
   /** Bumped when the server stored backfilled history, so charts refetch. */
@@ -28,13 +32,15 @@ type ServerMessage =
       status: DriverStatus;
       driver: string;
       version?: string;
+      alerts?: { enabled: boolean };
       cadence?: Record<string, Cadence>;
     }
   | { type: 'stations'; stations: StationInfo[] }
   | { type: 'observation'; observation: Observation; summary?: DailySummary; cadence?: Cadence }
   | { type: 'backfill'; stationId: string; count: number; summary?: DailySummary }
   | { type: 'summary'; stationId: string; summary: DailySummary }
-  | { type: 'status'; status: DriverStatus };
+  | { type: 'status'; status: DriverStatus }
+  | { type: 'event' };
 
 /** Live connection to the server's /ws feed with automatic reconnect. */
 export function useLiveStation(): LiveState {
@@ -45,6 +51,8 @@ export function useLiveStation(): LiveState {
     cadence: {},
     socketOpen: false,
     historyVersion: 0,
+    alertsEnabled: false,
+    logVersion: 0,
   });
 
   useEffect(() => {
@@ -101,6 +109,7 @@ function reduce(s: LiveState, msg: ServerMessage): LiveState {
         driver: msg.driver,
         version: msg.version,
         cadence: msg.cadence ?? {},
+        alertsEnabled: msg.alerts?.enabled ?? false,
         historyVersion: s.historyVersion + 1,
       };
     case 'stations':
@@ -124,6 +133,8 @@ function reduce(s: LiveState, msg: ServerMessage): LiveState {
       return { ...s, summaries: { ...s.summaries, [msg.stationId]: msg.summary } };
     case 'status':
       return { ...s, status: msg.status };
+    case 'event':
+      return { ...s, logVersion: s.logVersion + 1 };
     default:
       return s;
   }

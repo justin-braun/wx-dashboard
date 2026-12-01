@@ -46,9 +46,28 @@ All settings are environment variables. See [.env.example](.env.example).
 | `PORT` | `8080` | Port inside the container |
 | `HOST_PORT` | `8080` | Published port (docker-compose) |
 | `TZ` | `America/Chicago` | Container time zone |
-| `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
+| `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` (`debug` also logs every web request) |
+| `NTFY_URL` | — | ntfy topic URL for alerts; empty turns alerts off |
+| `NTFY_TOKEN` | — | Access token for a protected ntfy topic |
+| `DASHBOARD_URL` | — | Address opened when a notification is tapped |
+| `ALERT_AFTER_MINUTES` | `5` | How long a station error must last before alerting |
+| `ALERT_STALE_MINUTES` | `15` | Alert when no new reading arrives for this long (`0` = off) |
 
 Data is stored in the `wx-data` volume at `/data/wx.db`.
+
+## Troubleshooting and alerts
+
+Click the status pill in the header (or **Station log** in the footer) to see the current connection details and a history of what happened: errors, disconnects, recoveries and alerts. The log survives restarts, and **Download log** saves it as a text file. The same messages appear in `docker logs wx-dashboard`.
+
+### Phone alerts with ntfy
+
+1. Install the [ntfy](https://ntfy.sh) app and subscribe to a topic with a hard-to-guess name. Anyone who knows the name can read it.
+2. Add `NTFY_URL=https://ntfy.sh/<your-topic>` to `.env`, then run `docker compose up -d`.
+3. Open the station log and choose **Send test alert**.
+
+You get one notification when a station error lasts `ALERT_AFTER_MINUTES` or no new reading arrives for `ALERT_STALE_MINUTES`, and another when it recovers. If the internet connection is what failed, the notification is sent once it returns.
+
+The dashboard can't alert you if the container or its host is down. To cover that, point an uptime monitor at `/api/health`, which also reports the current `problem`.
 
 ## Why the cloud API, not the console's IP address?
 
@@ -71,11 +90,13 @@ A local push receiver can be added later as another driver, without changing the
 
 | Endpoint | Description |
 | --- | --- |
-| `GET /api/health` | Driver status and counts (used by the Docker healthcheck) |
+| `GET /api/health` | Driver status, current problem and counts (used by the Docker healthcheck) |
+| `GET /api/events?limit=100` | Station log, newest first (`/api/events.txt` to download) |
+| `POST /api/alerts/test` | Send a test notification |
 | `GET /api/stations` | Known stations |
 | `GET /api/stations/:id/current` | Latest observation and today's summary |
 | `GET /api/stations/:id/history?hours=24` | Downsampled history (up to 744 h) |
-| `WS /ws` | `snapshot`, then `observation`, `status`, `backfill`, `summary` messages |
+| `WS /ws` | `snapshot`, then `observation`, `status`, `backfill`, `summary`, `event` messages |
 
 ## Adding a weather station model
 
@@ -83,7 +104,7 @@ A local push receiver can be added later as another driver, without changing the
    - call `ctx.onStations([...])` with station metadata
    - convert vendor data into an `Observation` and call `ctx.onObservation(obs)` for live readings
    - optionally call `ctx.onBackfill([...])` with historical readings
-   - report connection state with `ctx.onStatus(...)`
+   - report connection state with `ctx.onStatus(...)` and notable problems with `ctx.onEvent(...)`
 2. Export a `DriverDefinition` that lists the environment variables it needs (required ones are checked at startup).
 3. Register it in [server/src/drivers/index.ts](server/src/drivers/index.ts).
 
